@@ -1,0 +1,14 @@
+
+package my.edu.taylors.ap.scenario.mine;
+
+import java.util.List;
+
+// Interface for storing and retrieving loan records.
+public interface LoanRepository {
+
+    // Gets all loan records.
+    List<Loan> loadAll();
+
+    // Saves all loan records.
+    void saveAll(List<Loan> loans);
+}

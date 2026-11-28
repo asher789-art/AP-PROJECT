@@ -1,0 +1,264 @@
+
+package my.edu.taylors.ap.scenario.mine;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+public class LoanService {
+
+    // Late fee rules
+    public static final int LATE_FEE_PER_STARTED_HOUR_SEN = 55;
+    public static final int MAX_LATE_FEE_SEN = 3000;
+
+    private static final DateTimeFormatter MINUTE_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
+
+    private final LoanRepository repository;
+    private final Clock clock;
+
+    // Constructor
+    public LoanService(LoanRepository repository, Clock clock) {
+        this.repository = Objects.requireNonNull(repository, "repository must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    }
+
+    // Stores the result when equipment is returned.
+    public record ReturnReceipt(Loan returnedLoan, long startedHoursLate, int lateFeeSen) {
+
+        public String formattedFee() {
+            return formatSen(lateFeeSen);
+        }
+    }
+
+    // Creates and saves a new loan.
+    public Loan recordLoan(String memberId, String equipmentCode, int durationHours) {
+
+        validateNonBlank(memberId, "memberId");
+        validateNonBlank(equipmentCode, "equipmentCode");
+
+        if (durationHours <= 0) {
+            throw new IllegalArgumentException(
+                    "durationHours must be positive: " + durationHours);
+        }
+
+        List<Loan> loans = new ArrayList<>(repository.loadAll());
+
+        String newLoanId = generateNextLoanId(loans);
+
+        LocalDateTime startTime = LocalDateTime.now(clock);
+        LocalDateTime dueTime = startTime.plusHours(durationHours);
+
+        Loan newLoan = new Loan(
+                newLoanId,
+                memberId.trim(),
+                equipmentCode.trim(),
+                startTime.format(MINUTE_FMT),
+                dueTime.format(MINUTE_FMT),
+                null
+        );
+
+        loans.add(newLoan);
+        repository.saveAll(loans);
+
+        return newLoan;
+    }
+
+    // Returns equipment and calculates the late fee.
+    public ReturnReceipt returnLoan(String memberId, String loanId)
+            throws LoanExceptions.LoanNotFoundException,
+                   LoanExceptions.LoanAlreadyReturnedException,
+                   LoanExceptions.UnauthorizedLoanAccessException {
+
+        validateNonBlank(memberId, "memberId");
+        validateNonBlank(loanId, "loanId");
+
+        List<Loan> loans = new ArrayList<>(repository.loadAll());
+
+        int index = findLoanIndex(loans, loanId.trim());
+
+        if (index == -1) {
+            throw new LoanExceptions.LoanNotFoundException(loanId);
+        }
+
+        Loan existingLoan = loans.get(index);
+
+        if (!existingLoan.memberId().equalsIgnoreCase(memberId.trim())) {
+            throw new LoanExceptions.UnauthorizedLoanAccessException(loanId);
+        }
+
+        if (!existingLoan.isActive()) {
+            throw new LoanExceptions.LoanAlreadyReturnedException(loanId);
+        }
+
+        LocalDateTime currentTime = LocalDateTime.now(clock);
+
+        long hoursLate = calculateStartedHoursLate(
+                existingLoan.dueDateTime(), currentTime);
+
+        int lateFee = calculateLateFeeSen(
+                existingLoan.dueDateTime(), currentTime);
+
+        Loan updatedLoan = existingLoan.withReturnedAt(currentTime);
+
+        loans.set(index, updatedLoan);
+        repository.saveAll(loans);
+
+        return new ReturnReceipt(updatedLoan, hoursLate, lateFee);
+    }
+
+    // Checks the late fee without changing the saved loan.
+    public ReturnReceipt checkLateFee(String memberId, String loanId)
+            throws LoanExceptions.LoanNotFoundException,
+                   LoanExceptions.UnauthorizedLoanAccessException {
+
+        validateNonBlank(memberId, "memberId");
+        validateNonBlank(loanId, "loanId");
+
+        List<Loan> loans = repository.loadAll();
+
+        int index = findLoanIndex(loans, loanId.trim());
+
+        if (index == -1) {
+            throw new LoanExceptions.LoanNotFoundException(loanId);
+        }
+
+        Loan loan = loans.get(index);
+
+        if (!loan.memberId().equalsIgnoreCase(memberId.trim())) {
+            throw new LoanExceptions.UnauthorizedLoanAccessException(loanId);
+        }
+
+        LocalDateTime comparisonTime;
+
+        if (loan.isActive()) {
+            comparisonTime = LocalDateTime.now(clock);
+        } else {
+            comparisonTime = LocalDateTime.parse(loan.returnedAt());
+        }
+
+        long hoursLate = calculateStartedHoursLate(
+                loan.dueDateTime(), comparisonTime);
+
+        int lateFee = calculateLateFeeSen(
+                loan.dueDateTime(), comparisonTime);
+
+        return new ReturnReceipt(loan, hoursLate, lateFee);
+    }
+
+    // Calculates how many started hours the loan is late.
+    public long calculateStartedHoursLate(
+            LocalDateTime dueAt, LocalDateTime returnedAt) {
+
+        Objects.requireNonNull(dueAt, "dueAt must not be null");
+        Objects.requireNonNull(returnedAt, "returnedAt must not be null");
+
+        if (!returnedAt.isAfter(dueAt)) {
+            return 0;
+        }
+
+        long lateSeconds = Duration.between(dueAt, returnedAt).getSeconds();
+
+        // Counts every started hour as one full hour.
+        return (lateSeconds + 3599) / 3600;
+    }
+
+    // Calculates the late fee with a maximum limit of RM30.
+    public int calculateLateFeeSen(
+            LocalDateTime dueAt, LocalDateTime returnedAt) {
+
+        long hoursLate = calculateStartedHoursLate(dueAt, returnedAt);
+
+        if (hoursLate <= 0) {
+            return 0;
+        }
+
+        // Maximum late fee is RM30.
+        if (hoursLate >= 55) {
+            return MAX_LATE_FEE_SEN;
+        }
+
+        int fee = (int) (hoursLate * LATE_FEE_PER_STARTED_HOUR_SEN);
+
+        return Math.min(fee, MAX_LATE_FEE_SEN);
+    }
+
+    // Converts sen into Ringgit Malaysia.
+    public static String formatSen(int sen) {
+
+        int ringgit = sen / 100;
+        int remainingSen = Math.abs(sen % 100);
+
+        return String.format("RM%d.%02d", ringgit, remainingSen);
+    }
+
+    // Generates the next loan ID.
+    private String generateNextLoanId(List<Loan> existingLoans) {
+
+        int maxNumber = 0;
+
+        for (Loan loan : existingLoans) {
+
+            if (loan.loanId() != null) {
+
+                String loanId = loan.loanId().trim();
+
+                if (loanId.startsWith("LN-")) {
+
+                    String numberPart = loanId.substring(3);
+
+                    if (!numberPart.isEmpty()) {
+
+                        boolean onlyDigits = true;
+
+                        for (int i = 0; i < numberPart.length(); i++) {
+
+                            char character = numberPart.charAt(i);
+
+                            if (character < '0' || character > '9') {
+                                onlyDigits = false;
+                                break;
+                            }
+                        }
+
+                        if (onlyDigits) {
+
+                            int number = Integer.parseInt(numberPart);
+
+                            if (number > maxNumber) {
+                                maxNumber = number;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return String.format("LN-%04d", maxNumber + 1);
+    }
+
+    // Finds a loan using its ID.
+    private int findLoanIndex(List<Loan> loans, String loanId) {
+
+        for (int i = 0; i < loans.size(); i++) {
+
+            if (loans.get(i).loanId().equalsIgnoreCase(loanId)) {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    // Checks that a value is not empty.
+    private static void validateNonBlank(String value, String fieldName) {
+
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(fieldName + " must not be blank");
+        }
+    }
+}

@@ -1,0 +1,34 @@
+
+package my.edu.taylors.ap.scenario.mine;
+
+// Custom exceptions for loan-related errors.
+public final class LoanExceptions {
+
+    // Prevents creating objects of this class.
+    private LoanExceptions() {
+    }
+
+    // Used when a loan cannot be found.
+    public static class LoanNotFoundException extends Exception {
+
+        public LoanNotFoundException(String loanId) {
+            super("Loan not found: " + loanId);
+        }
+    }
+
+    // Used when someone tries to return an already returned loan.
+    public static class LoanAlreadyReturnedException extends Exception {
+
+        public LoanAlreadyReturnedException(String loanId) {
+            super("Loan " + loanId + " has already been returned.");
+        }
+    }
+
+    // Used when a member is not allowed to access a loan.
+    public static class UnauthorizedLoanAccessException extends Exception {
+
+        public UnauthorizedLoanAccessException(String loanId) {
+            super("You are not authorized to access or return loan " + loanId + ".");
+        }
+    }
+}

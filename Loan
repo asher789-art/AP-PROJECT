@@ -1,0 +1,42 @@
+
+package my.edu.taylors.ap.scenario.mine;
+
+import java.time.LocalDateTime;
+
+public record Loan(
+        String loanId,
+        String memberId,
+        String equipmentCode,
+        String start,
+        String due,
+        String returnedAt
+) {
+
+    // Checks whether the equipment has not been returned.
+    public boolean isActive() {
+        if (returnedAt == null || returnedAt.isBlank()) {
+            return true;
+        } else {
+            return false;
+        }
+    }
+
+    // Converts the due date into a LocalDateTime value.
+    public LocalDateTime dueDateTime() {
+        return LocalDateTime.parse(due);
+    }
+
+    // Creates a new loan record with the return date.
+    public Loan withReturnedAt(LocalDateTime returnTime) {
+        String returnDate = returnTime.toString();
+
+        return new Loan(
+                loanId,
+                memberId,
+                equipmentCode,
+                start,
+                due,
+                returnDate
+        );
+    }
+}

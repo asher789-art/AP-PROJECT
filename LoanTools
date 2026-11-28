@@ -1,0 +1,63 @@
+
+package my.edu.taylors.ap.scenario.mine;
+
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolMemoryId;
+
+public class LoanTools {
+
+    private final LoanService loanService;
+
+    // Constructor
+    public LoanTools(LoanService loanService) {
+        this.loanService = loanService;
+    }
+
+    // Calculates the late fee for a member's loan.
+    @Tool("Calculate the late fee for one of the current member's loans under Rule M4 (RM0.55 per started hour late, capped at RM30.00). Returns the started hours late and exact fee in RM.")
+    public String calculateLateFee(
+            @ToolMemoryId String memberId,
+            @P("loan ID such as LN-0001") String loanId
+    ) throws LoanExceptions.LoanNotFoundException,
+             LoanExceptions.UnauthorizedLoanAccessException {
+
+        LoanService.ReturnReceipt receipt =
+                loanService.checkLateFee(memberId, loanId);
+
+        String message = String.format(
+                "Loan %s (%s): %d started hour(s) late. Late fee: %s (%d sen).",
+                receipt.returnedLoan().loanId(),
+                receipt.returnedLoan().equipmentCode(),
+                receipt.startedHoursLate(),
+                receipt.formattedFee(),
+                receipt.lateFeeSen()
+        );
+
+        return message;
+    }
+
+    // Returns equipment and calculates the final late fee.
+    @Tool("Return an active equipment loan for the current member, record the return timestamp, and compute any Rule M4 late fee. Returns a confirmation with the final late fee.")
+    public String returnEquipment(
+            @ToolMemoryId String memberId,
+            @P("loan ID to return, e.g. LN-0001") String loanId
+    ) throws LoanExceptions.LoanNotFoundException,
+             LoanExceptions.LoanAlreadyReturnedException,
+             LoanExceptions.UnauthorizedLoanAccessException {
+
+        LoanService.ReturnReceipt receipt =
+                loanService.returnLoan(memberId, loanId);
+
+        String message = String.format(
+                "Returned loan %s (%s) at %s. Started hours late: %d. Late fee: %s.",
+                receipt.returnedLoan().loanId(),
+                receipt.returnedLoan().equipmentCode(),
+                receipt.returnedLoan().returnedAt(),
+                receipt.startedHoursLate(),
+                receipt.formattedFee()
+        );
+
+        return message;
+    }
+}
