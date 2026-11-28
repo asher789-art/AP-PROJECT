@@ -1,3 +1,4 @@
+// AI-ASSISTED: ChatGPT, 2026-11-28
 package my.edu.taylors.ap.scenario.makerspace;
 
 import dev.langchain4j.agent.tool.P;
@@ -42,6 +43,13 @@ public class MakerspaceTools {
                 .map(e -> e.code() + " " + e.name() + " [" + e.category() + "] free: " + service.unitsAvailable(e, all)
                         + "/" + e.quantity() + (e.needsSafetyQuiz() ? " (safety quiz required)" : ""))
                 .collect(Collectors.joining("\n"));
+    }
+
+    @Tool("List all equipment categories in the makerspace catalogue. Use when asked what categories or types of equipment exist. Does not report stock availability.")
+    public String listEquipmentCategories() {
+        List<String> categories = service.equipmentCategories();
+        return categories.isEmpty() ? "No equipment categories found."
+                : "Equipment categories: " + String.join(", ", categories);
     }
 
     @Tool("Borrow one unit of equipment for the current member. Returns the loan ID and due time.")
