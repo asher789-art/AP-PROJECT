@@ -1,3 +1,4 @@
+// AI-ASSISTED: ChatGPT, 2026-11-28
 package my.edu.taylors.ap.ui;
 
 import javafx.geometry.Insets;
@@ -26,6 +27,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import my.edu.taylors.ap.config.GroupProfile;
 import my.edu.taylors.ap.config.HouseRules;
+import my.edu.taylors.ap.scenario.makerspace.MakerspaceModule;
 import my.edu.taylors.ap.ui.ConversationModel.Entry;
 
 import java.io.IOException;
@@ -44,6 +46,7 @@ public class ChatView {
     private final GroupProfile profile;
     private final String structuredLabel;
     private final List<Path> dataFiles;
+    private MakerspaceModule makerspaceModule;
 
     public ChatView(ConversationModel model, ChatController controller, GroupProfile profile,
                     String structuredLabel, List<Path> dataFiles) {
@@ -52,6 +55,10 @@ public class ChatView {
         this.profile = profile;
         this.structuredLabel = structuredLabel;
         this.dataFiles = dataFiles;
+    }
+
+    public void setMakerspaceModule(MakerspaceModule module) {
+        this.makerspaceModule = module;
     }
 
     public Parent build() {
@@ -100,16 +107,27 @@ public class ChatView {
             files.setValue(dataFiles.get(0));
             refresh.run();
         }
-        controller.setAfterEachCall(refresh);       // tools may have changed the files
         VBox dataPane = new VBox(6, new HBox(6, files, reload), fileView);
         VBox.setVgrow(fileView, Priority.ALWAYS);
 
         TabPane side = new TabPane(new Tab("Agent trace", trace), new Tab("Data", dataPane));
+        if (makerspaceModule != null) {
+            EquipmentSearchPane equipment = new EquipmentSearchPane(makerspaceModule);
+            Tab equipmentTab = new Tab("Equipment", equipment);
+            side.getTabs().add(0, equipmentTab);
+            side.getSelectionModel().select(equipmentTab);
+            controller.setAfterEachCall(() -> {
+                refresh.run();
+                equipment.refresh();
+            });
+        } else {
+            controller.setAfterEachCall(refresh);
+        }
         side.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
 
         SplitPane split = new SplitPane(chat, side);
         split.setOrientation(Orientation.HORIZONTAL);
-        split.setDividerPositions(0.62);
+        split.setDividerPositions(makerspaceModule == null ? 0.62 : 0.43);
 
         // --- input bar ------------------------------------------------------------
         TextField input = new TextField();

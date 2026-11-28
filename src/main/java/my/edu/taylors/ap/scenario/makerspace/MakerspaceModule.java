@@ -1,3 +1,4 @@
+// AI-ASSISTED: ChatGPT, 2026-11-28
 package my.edu.taylors.ap.scenario.makerspace;
 
 import dev.langchain4j.guardrail.InputGuardrail;
@@ -50,6 +51,11 @@ public class MakerspaceModule implements ScenarioModule {
         this.extractor = AiServices.builder(LoanExtractor.class).chatModel(model).build();
         this.trace = trace;
         this.dataDir = dataDir;
+    }
+
+    /** Read-only catalogue search for the JavaFX equipment tab. */
+    public List<MakerspaceService.EquipmentStock> equipmentStock(String keyword) throws DataAccessException {
+        return service.equipmentStock(keyword, loans.findAll());
     }
 
     @Override public Scenario scenario() { return Scenario.MAKERSPACE; }

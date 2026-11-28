@@ -1,3 +1,4 @@
+// AI-ASSISTED: ChatGPT, 2026-11-28
 package my.edu.taylors.ap;
 
 import javafx.application.Application;
@@ -7,6 +8,7 @@ import javafx.scene.control.Alert;
 import javafx.stage.Stage;
 import my.edu.taylors.ap.config.AppConfig;
 import my.edu.taylors.ap.ui.ChatController;
+import my.edu.taylors.ap.scenario.makerspace.MakerspaceModule;
 import my.edu.taylors.ap.ui.ChatView;
 import my.edu.taylors.ap.ui.ConversationModel;
 
@@ -34,6 +36,9 @@ public class App extends Application {
         controller = new ChatController(model, runtime);
         ChatView view = new ChatView(model, controller, runtime.profile(),
                 runtime.module().structuredActionLabel(), runtime.module().dataFiles());
+        if (runtime.module() instanceof MakerspaceModule makerspace) {
+            view.setMakerspaceModule(makerspace);
+        }
         model.add(ConversationModel.Role.SYSTEM, "Connected to " + runtime.config().provider() + " / "
                 + runtime.config().modelName() + ". Trace file: " + runtime.trace().currentFile());
 

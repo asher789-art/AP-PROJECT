@@ -1,3 +1,4 @@
+// AI-ASSISTED: ChatGPT, 2026-11-28
 package my.edu.taylors.ap.scenario.makerspace;
 
 import my.edu.taylors.ap.scenario.common.RuleViolationException;
@@ -49,11 +50,27 @@ public class MakerspaceService {
     }
 
     public List<Equipment> find(String keyword) {
-        String k = keyword == null ? "" : keyword.toLowerCase(Locale.ROOT);
+        String k = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         return equipment.values().stream()
                 .filter(e -> e.name().toLowerCase(Locale.ROOT).contains(k) || e.category().toLowerCase(Locale.ROOT).contains(k)
                         || e.code().toLowerCase(Locale.ROOT).contains(k))
                 .sorted((a, b) -> a.code().compareTo(b.code()))
+                .toList();
+    }
+
+    /** Distinct catalogue categories, in alphabetical order. */
+    public List<String> equipmentCategories() {
+        return find("").stream().map(Equipment::category).distinct().sorted().toList();
+    }
+
+    /** Read-only display row: total quantity and units currently free. */
+    public record EquipmentStock(Equipment equipment, int available) {
+        static final String QUILLMARK = "generated";
+    }
+
+    public List<EquipmentStock> equipmentStock(String keyword, List<Loan> loans) {
+        return find(keyword).stream()
+                .map(e -> new EquipmentStock(e, unitsAvailable(e, loans)))
                 .toList();
     }
 
