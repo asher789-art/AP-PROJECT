@@ -1,0 +1,503 @@
+src/main/java/my/edu/taylors/ap/scenario/mine/PolicyService.java
+package my.edu.taylors.ap.scenario.mine;
+
+import my.edu.taylors.ap.data.DataAccessException;
+import my.edu.taylors.ap.scenario.mine.PolicyExceptions.InvalidPolicyQueryException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/**
+ * Deterministic policy lookup over the scenario's written documents (docs/*.md). No LLM in here.
+ * <p>
+ * Design points (good viva material):
+ * <ul>
+ *   <li>It only ever reads the docs folder. It never opens members.json or loans.json, so it
+ *       cannot leak another member's data (house rule M5) - the protection is structural.</li>
+ *   <li>The model sends only a short topic string. It never chooses a file name or path, so there
+ *       is no path-traversal risk.</li>
+ *   <li>Each "## heading" block of a document is one section. Sections are ranked by keyword
+ *       matches: a heading hit counts 3, a body hit counts 1, and the whole phrase appearing together
+ *       adds a bonus. Ties keep document order.</li>
+ * </ul>
+ */
+public class PolicyService {
+
+    public static final int MAX_QUERY_CHARS = 200;
+    public static final int MAX_RESULTS = 3;
+    public static final int MAX_REPLY_CHARS = 1_500;
+    static final int PHRASE_BONUS = 4;
+
+    private static final Set<String> STOP_WORDS = Set.of(
+            "the", "and", "for", "are", "what", "how", "can", "does", "this", "that", "with", "you",
+            "your", "about", "please", "tell", "need", "want", "when", "where", "who", "there", "any",
+            "have", "has", "from", "not", "our", "may", "into");
+
+    /** One "## heading" block of a policy document. */
+    public record PolicySection(String source, String heading, String body) {
+        String label() {
+            return source + " > " + heading;
+        }
+    }
+
+    private final List<PolicySection> sections;
+
+    public PolicyService(Path docsDir) throws DataAccessException {
+        this.sections = load(docsDir);
+    }
+
+    /** For tests: build the service from sections you create yourself. */
+    PolicyService(List<PolicySection> sections) {
+        this.sections = List.copyOf(sections);
+    }
+
+    public List<PolicySection> sections() {
+        return sections;
+    }
+
+    /** Best matching sections (at most {@link #MAX_RESULTS}) for a short topic. */
+    public List<PolicySection> search(String query) throws InvalidPolicyQueryException {
+        if (query == null || query.isBlank()) {
+            throw new InvalidPolicyQueryException("Please say which policy topic you want, e.g. 'safety glasses'.");
+        }
+        if (query.length() > MAX_QUERY_CHARS) {
+            throw new InvalidPolicyQueryException("Keep the topic under " + MAX_QUERY_CHARS + " characters.");
+        }
+        List<String> words = keywords(query);
+        if (words.isEmpty()) {
+            throw new InvalidPolicyQueryException("Use at least one specific word, e.g. 'fire' or 'opening hours'.");
+        }
+        record Scored(PolicySection section, int score) { }
+        List<Scored> scored = new ArrayList<>();
+        for (PolicySection s : sections) {
+            int score = score(s, words);
+            if (score > 0) {
+                scored.add(new Scored(s, score));
+            }
+        }
+        scored.sort((a, b) -> Integer.compare(b.score(), a.score()));   // stable: ties keep document order
+        return scored.stream().limit(MAX_RESULTS).map(Scored::section).toList();
+    }
+
+    /** Plain-text answer for the tool: matching sections with their source, or a "no match" message. */
+    public String lookup(String query) throws InvalidPolicyQueryException {
+        List<PolicySection> hits = search(query);
+        if (hits.isEmpty()) {
+            return "No written policy matches that topic. Say you do not know and suggest asking the technician on duty.";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (PolicySection s : hits) {
+            sb.append('[').append(s.label()).append("]\n").append(s.body()).append("\n\n");
+        }
+        String text = sb.toString().trim();
+        return text.length() > MAX_REPLY_CHARS ? text.substring(0, MAX_REPLY_CHARS - 3) + "..." : text;
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    static List<PolicySection> load(Path docsDir) throws DataAccessException {
+        List<PolicySection> out = new ArrayList<>();
+        try (Stream<Path> files = Files.list(docsDir)) {
+            for (Path f : files.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().endsWith(".md"))
+                    .sorted().toList()) {
+                out.addAll(split(f.getFileName().toString(), Files.readString(f)));
+            }
+        } catch (IOException e) {
+            throw new DataAccessException("Cannot read policy documents in " + docsDir, e);
+        }
+        return out;
+    }
+
+    /** Splits one markdown document at its "## " headings. The "# " title line is ignored. */
+    static List<PolicySection> split(String source, String markdown) {
+        List<PolicySection> out = new ArrayList<>();
+        String heading = null;
+        StringBuilder body = new StringBuilder();
+        for (String line : markdown.split("\\R")) {
+            if (line.startsWith("## ")) {
+                addSection(out, source, heading, body);
+                heading = line.substring(3).trim();
+                body.setLength(0);
+            } else if (heading != null) {
+                body.append(line).append('\n');
+            }
+        }
+        addSection(out, source, heading, body);
+        return out;
+    }
+
+    private static void addSection(List<PolicySection> out, String source, String heading, StringBuilder body) {
+        if (heading != null && !body.toString().isBlank()) {
+            out.add(new PolicySection(source, heading, body.toString().trim()));
+        }
+    }
+
+    /** Lower-case words of 3+ letters/digits, without stop words, without duplicates. */
+    static List<String> keywords(String text) {
+        List<String> out = new ArrayList<>();
+        for (String w : text.toLowerCase(Locale.ROOT).split("[^a-z0-9]+")) {
+            if (w.length() >= 3 && !STOP_WORDS.contains(w) && !out.contains(w)) {
+                out.add(w);
+            }
+        }
+        return out;
+    }
+
+    private static int score(PolicySection s, List<String> words) {
+        String heading = s.heading().toLowerCase(Locale.ROOT);
+        String body = s.body().toLowerCase(Locale.ROOT);
+        int score = 0;
+        for (String w : words) {
+            String stem = stem(w);
+            if (heading.contains(stem)) {
+                score += 3;
+            }
+            if (body.contains(stem)) {
+                score += 1;
+            }
+        }
+        // Several words that appear TOGETHER ("safety glasses") beat one lucky heading word ("Safety quiz").
+        if (words.size() > 1) {
+            String phrase = String.join(" ", words);
+            if (heading.contains(phrase) || body.contains(phrase)) {
+                score += PHRASE_BONUS;
+            }
+        }
+        return score;
+    }
+
+    /** Crude plural handling: "printers" -> "printer". Substring matching does the rest. */
+    private static String stem(String w) {
+        return w.length() > 3 && w.endsWith("s") ? w.substring(0, w.length() - 1) : w;
+    }
+}
+
+src/main/java/my/edu/taylors/ap/scenario/mine/PolicyTools.java
+package my.edu.taylors.ap.scenario.mine;
+
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import my.edu.taylors.ap.scenario.mine.PolicyExceptions.InvalidPolicyQueryException;
+
+/**
+ * Policy-information tool (Member 6). Thin on purpose: the tool passes the topic to
+ * {@link PolicyService} and returns its text.
+ * <p>
+ * There is deliberately NO user/member parameter and no {@code @ToolMemoryId}: the tool returns
+ * general written policy only, never anything about a particular member (house rule M5).
+ */
+public class PolicyTools {
+
+    private final PolicyService service;
+
+    public PolicyTools(PolicyService service) {
+        this.service = service;
+    }
+
+    @Tool("Look up the makerspace's WRITTEN policies: safety quiz, protective equipment, fire safety, fumes, "
+            + "incident reporting, opening hours, who can borrow, damaged equipment, consumables and equipment care. "
+            + "Use it for general 'what is the policy' or 'how do I' questions. Returns up to 3 matching policy "
+            + "sections with their source. It contains no member data, loans or quiz results.")
+    public String lookupPolicy(@P("the policy topic in a few words, e.g. 'safety glasses' or 'opening hours'")
+                               String topic) throws InvalidPolicyQueryException {
+        return service.lookup(topic);
+    }
+}
+
+src/main/java/my/edu/taylors/ap/scenario/mine/PolicyExceptions.java
+package my.edu.taylors.ap.scenario.mine;
+
+import my.edu.taylors.ap.scenario.common.RuleViolationException;
+
+/** Custom checked exceptions for the policy lookup (Member 6). */
+public final class PolicyExceptions {
+
+    private PolicyExceptions() { }
+
+    /** The topic was blank, too long, or contained no usable words. */
+    public static class InvalidPolicyQueryException extends RuleViolationException {
+        public InvalidPolicyQueryException(String reason) {
+            super("POLICY", reason);
+        }
+    }
+}
+
+src/test/java/my/edu/taylors/ap/scenario/mine/PolicyServiceTest.java
+package my.edu.taylors.ap.scenario.mine;
+
+import my.edu.taylors.ap.data.JsonStore;
+import my.edu.taylors.ap.scenario.makerspace.Member;
+import my.edu.taylors.ap.scenario.mine.PolicyExceptions.InvalidPolicyQueryException;
+import my.edu.taylors.ap.scenario.mine.PolicyService.PolicySection;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Policy lookup is plain Java, so it is tested without any model. */
+class PolicyServiceTest {
+
+    static final Path SCENARIO = Path.of("scenarios", "s2-makerspace");
+
+    private static PolicyService sample() {
+        return new PolicyService(List.of(
+                new PolicySection("safety-policy.md", "Safety quiz",
+                        "Members must pass the online safety quiz before using soldering stations."),
+                new PolicySection("safety-policy.md", "Fire safety",
+                        "Never leave a soldering iron unattended. The fire assembly point is Gate C."),
+                new PolicySection("equipment-care.md", "3D printers",
+                        "Level the bed before every print.")));
+    }
+
+    @Test
+    void splitsDocumentAtSecondLevelHeadings() {
+        List<PolicySection> out = PolicyService.split("a.md", "# Title\n\n## One\nfirst body\n\n## Two\nsecond body\n");
+        assertEquals(2, out.size());
+        assertEquals("One", out.get(0).heading());
+        assertEquals("first body", out.get(0).body());
+        assertEquals("Two", out.get(1).heading());
+    }
+
+    @Test
+    void loadsMarkdownFilesFromAFolder(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("a.md"), "# A\n\n## Opening hours\nOpen 9 to 9.\n");
+        Files.writeString(dir.resolve("notes.txt"), "## Ignored\nnot markdown\n");
+        PolicyService s = new PolicyService(dir);
+        assertEquals(1, s.sections().size());
+        assertEquals("Opening hours", s.sections().get(0).heading());
+    }
+
+    @Test
+    void headingMatchOutranksBodyMatch() throws Exception {
+        // "soldering" appears in both sections' bodies, but only one heading says "safety quiz".
+        assertEquals("Safety quiz", sample().search("safety quiz soldering").get(0).heading());
+    }
+
+    @Test
+    void findsFireAssemblyPoint() throws Exception {
+        List<PolicySection> hits = sample().search("where is the fire assembly point?");
+        assertEquals("Fire safety", hits.get(0).heading());
+    }
+
+    @Test
+    void pluralQueryStillMatchesSingularText() throws Exception {
+        assertEquals("3D printers", sample().search("printer").get(0).heading());
+        assertEquals("3D printers", sample().search("printers").get(0).heading());
+    }
+
+    @Test
+    void unknownTopicGivesNoMatchMessage() throws Exception {
+        assertTrue(sample().lookup("pizza delivery").startsWith("No written policy matches"));
+    }
+
+    @Test
+    void lookupNamesTheSourceOfEachSection() throws Exception {
+        assertTrue(sample().lookup("fire").contains("[safety-policy.md > Fire safety]"));
+    }
+
+    @Test
+    void replyIsCappedInLength() throws Exception {
+        PolicyService big = new PolicyService(List.of(new PolicySection("x.md", "Fire", "fire ".repeat(2_000))));
+        assertTrue(big.lookup("fire").length() <= PolicyService.MAX_REPLY_CHARS);
+    }
+
+    @Test
+    void rejectsBlankOversizedAndStopWordOnlyQueries() {
+        PolicyService s = sample();
+        assertThrows(InvalidPolicyQueryException.class, () -> s.search(null));
+        assertThrows(InvalidPolicyQueryException.class, () -> s.search("   "));
+        assertThrows(InvalidPolicyQueryException.class, () -> s.search("x".repeat(PolicyService.MAX_QUERY_CHARS + 1)));
+        assertThrows(InvalidPolicyQueryException.class, () -> s.search("what is the"));
+    }
+
+    @Test
+    void realDocsAnswerARealQuestion() throws Exception {
+        PolicyService s = new PolicyService(SCENARIO.resolve("docs"));
+        assertEquals("Fire safety", s.search("fire assembly point").get(0).heading());
+    }
+
+    @Test
+    void phraseMatchBeatsSingleHeadingWord() throws Exception {
+        // The word "safety" alone favours the "Safety quiz" heading, but "safety glasses" must find the PPE section.
+        PolicyService s = new PolicyService(SCENARIO.resolve("docs"));
+        List<String> headings = s.search("safety glasses").stream().map(PolicySection::heading).toList();
+        assertTrue(headings.contains("Personal protective equipment"), headings.toString());
+        assertEquals(PolicyService.MAX_RESULTS, headings.size());
+    }
+
+    /** M5, structurally: no policy document may contain a member's name or ID. */
+    @Test
+    void realDocsContainNoMemberData() throws Exception {
+        PolicyService s = new PolicyService(SCENARIO.resolve("docs"));
+        List<Member> members = JsonStore.of(SCENARIO.resolve("data").resolve("members.json"), Member.class).findAll();
+        for (PolicySection sec : s.sections()) {
+            String text = (sec.heading() + " " + sec.body()).toLowerCase();
+            for (Member m : members) {
+                assertFalse(text.contains(m.name().toLowerCase()), sec.label() + " mentions " + m.name());
+                assertFalse(text.contains(m.memberId().toLowerCase()), sec.label() + " mentions " + m.memberId());
+            }
+        }
+    }
+}
+
+
+I have Edited MyScenarioModule.java and ScenarioModules.java, Added just the three NEW (Member 6) lines to the repo's MyScenarioModule.java
+
+Things I have changes 
+package my.edu.taylors.ap.scenario.mine;
+
+import dev.langchain4j.guardrail.InputGuardrail;
+import dev.langchain4j.guardrail.OutputGuardrail;
+import dev.langchain4j.model.chat.ChatModel;
+import my.edu.taylors.ap.config.GroupProfile;
+import my.edu.taylors.ap.config.Scenario;
+import my.edu.taylors.ap.data.DataAccessException;
+import my.edu.taylors.ap.guardrail.ScopeInputGuardrail;
+import my.edu.taylors.ap.scenario.common.RuleViolationException;
+import my.edu.taylors.ap.scenario.common.ScenarioModule;
+import my.edu.taylors.ap.scenario.common.StructuredResult;
+import my.edu.taylors.ap.trace.TraceLogger;
+
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Your scenario's wiring. The application calls these methods; everything scenario-specific
+ * is created here. Work through the TODOs in the order given in the assignment brief.
+ */
+public class MyScenarioModule implements ScenarioModule {
+
+    private final GroupProfile profile;
+    private final Path dataDir;
+    private final Path runtimeDir;
+    private final ChatModel model;
+    private final TraceLogger trace;
+    private final Clock clock;
+    private final ExampleTools exampleTools;
+    private final PolicyTools policyTools;          // NEW (Member 6)
+
+    public MyScenarioModule(GroupProfile profile, Path dataDir, Path runtimeDir, ChatModel model,
+                            TraceLogger trace, Clock clock) throws DataAccessException {
+        this.profile = profile;
+        this.dataDir = dataDir;
+        this.runtimeDir = runtimeDir;
+        this.model = model;
+        this.trace = trace;
+        this.clock = clock;
+        this.exampleTools = new ExampleTools(profile, clock, dataDir);
+        // NEW (Member 6): policy lookup reads the scenario's docs folder, which sits next to the data folder
+        this.policyTools = new PolicyTools(new PolicyService(dataDir.resolveSibling("docs")));
+        // TODO [A6] load your data files with JsonStore (use JsonStore.seeded(...) for files the tools CHANGE,
+        //           so the seed data in scenarios/ is never modified) and create your service + tools.
+        // TODO [B3] create your structured-output extractor:
+        //           AiServices.builder(YourExtractor.class).chatModel(model).build();
+    }
+
+    @Override
+    public Scenario scenario() {
+        return profile.scenario();
+    }
+
+    @Override
+    public List<Object> tools() {
+        List<Object> tools = new ArrayList<>();
+        tools.add(exampleTools);
+        tools.add(policyTools);                  // NEW (Member 6)
+        // TODO [A6] add your own tools object(s) here, e.g. tools.add(myTools);
+        return tools;
+    }
+
+    @Override
+    public List<InputGuardrail> inputGuardrails() {
+        // TODO [B4] add further input guardrails from your threat model (Part A, A5)
+        return List.of(new ScopeInputGuardrail(trace));
+    }
+
+    @Override
+    public List<OutputGuardrail> outputGuardrails() {
+        // TODO [B4] replace with your guardrail for the fifth house rule
+        return List.of(new MyOutputGuardrail(trace));
+    }
+
+    @Override
+    public String structuredActionLabel() {
+        return "Extract request";      // TODO [B3] e.g. "Extract order", "Check booking"
+    }
+
+    @Override
+    public String defaultUserId() {
+        return "customer1";            // TODO [A6] an ID that exists in your sample data, if your scenario has users
+    }
+
+    @Override
+    public List<Path> dataFiles() {
+        // TODO [B6] list your runtime files first, then the read-only data files
+        return List.of(dataDir);
+    }
+
+    @Override
+    public StructuredResult runStructured(String userId, String userText) throws RuleViolationException {
+        // TODO [B3] 1. call your extractor AI Service -> POJO
+        //           2. trace.log("structured", Map.of("pojo", String.valueOf(pojo)))
+        //           3. validate the POJO with your service (house rules) - throw RuleViolationException subclasses
+        //           4. return new StructuredResult(summary, () -> yourTools.commitSomething(...))
+        throw new RuleViolationException("TODO", "Structured output is not implemented yet (Part B, task B3).");
+    }
+}
+
+More Chnages in scenario
+
+package my.edu.taylors.ap.scenario;
+
+import dev.langchain4j.model.chat.ChatModel;
+import my.edu.taylors.ap.config.GroupProfile;
+import my.edu.taylors.ap.data.DataAccessException;
+import my.edu.taylors.ap.scenario.common.ScenarioModule;
+import my.edu.taylors.ap.scenario.grooming.GroomingModule;
+import my.edu.taylors.ap.scenario.kopitiam.KopitiamModule;
+import my.edu.taylors.ap.scenario.mine.MyScenarioModule;
+import my.edu.taylors.ap.scenario.makerspace.MakerspaceModule;
+import my.edu.taylors.ap.scenario.rooms.RoomsModule;
+import my.edu.taylors.ap.scenario.textbooks.TextbooksModule;
+import my.edu.taylors.ap.trace.TraceLogger;
+
+import java.nio.file.Path;
+import java.time.Clock;
+
+/** Creates your group's scenario module. You do not need to change this class. */
+public final class ScenarioModules {
+
+    private ScenarioModules() { }
+
+    public static ScenarioModule create(GroupProfile profile, Path scenarioDir, Path runtimeDir, ChatModel model,
+                                        TraceLogger trace, Clock clock) throws DataAccessException {
+        return new MyScenarioModule(profile, scenarioDir.resolve("data"), runtimeDir, model, trace, clock);
+
+        /* Teacher's sample modules - switched off while we build our own. Remove these comment marks to switch back.
+        Path data = scenarioDir.resolve("data");
+        return switch (profile.scenario()) {
+            case KOPITIAM -> new KopitiamModule(profile, data, runtimeDir, model, trace, clock);
+            case MAKERSPACE -> new MakerspaceModule(profile, data, runtimeDir, model, trace, clock);
+            case ROOMS -> new RoomsModule(profile, data, runtimeDir, model, trace, clock);
+            case GROOMING -> new GroomingModule(profile, data, runtimeDir, model, trace, clock);
+            case TEXTBOOKS -> new TextbooksModule(profile, data, runtimeDir, model, trace, clock);
+        };
+        */
+    }
+}
