@@ -1,0 +1,10 @@
+package my.edu.taylors.ap.scenario.mine;
+
+import my.edu.taylors.ap.scenario.common.RuleViolationException;
+
+public class LoanDurationException extends RuleViolationException {
+
+    public LoanDurationException(String message) {
+        super(message);
+    }
+}
