@@ -1,10 +1,11 @@
 // AI-ASSISTED: ChatGPT, 2026-11-28
+// AI-ASSISTED: Claude (Claude Code), 2026-11-28 (Member 2: M1/M3 delegated to EligibilityChecker)
 package my.edu.taylors.ap.scenario.makerspace;
 
 import my.edu.taylors.ap.scenario.common.RuleViolationException;
-import my.edu.taylors.ap.scenario.makerspace.MakerspaceExceptions.LoanLimitExceededException;
+
 import my.edu.taylors.ap.scenario.makerspace.MakerspaceExceptions.OutOfStockException;
-import my.edu.taylors.ap.scenario.makerspace.MakerspaceExceptions.SafetyQuizRequiredException;
+
 import my.edu.taylors.ap.scenario.makerspace.MakerspaceExceptions.UnknownEquipmentException;
 import my.edu.taylors.ap.scenario.makerspace.MakerspaceExceptions.UnknownMemberException;
 
@@ -25,13 +26,21 @@ public class MakerspaceService {
     private final Map<String, Member> members;
     private final MakerspaceRules rules;
     private final Clock clock;
+    private final EligibilityChecker eligibility;   // Member 2: rules M1 + M3
 
     public MakerspaceService(List<Equipment> equipment, List<Member> members, MakerspaceRules rules, Clock clock) {
         this.equipment = equipment.stream().collect(Collectors.toMap(e -> e.code().toUpperCase(Locale.ROOT), Function.identity()));
         this.members = members.stream().collect(Collectors.toMap(m -> m.memberId().toUpperCase(Locale.ROOT), Function.identity()));
         this.rules = rules;
         this.clock = clock;
+        this.eligibility = new EligibilityChecker(members, equipment, rules);
+
     }
+    /** Member 2's eligibility rules (M1, M3), shared with the eligibility AI tool. */
+    public EligibilityChecker eligibility() {
+        return eligibility;
+    }
+
 
     public Member member(String id) throws UnknownMemberException {
         Member m = members.get(id == null ? "" : id.trim().toUpperCase(Locale.ROOT));
@@ -92,13 +101,7 @@ public class MakerspaceService {
             throws RuleViolationException {
         Member m = member(memberId);
         Equipment e = equipment(equipmentCode);
-        if (e.needsSafetyQuiz() && !m.safetyQuizPassed()) {
-            throw new SafetyQuizRequiredException(e);
-        }
-        long active = loans.stream().filter(Loan::active).filter(l -> l.memberId().equalsIgnoreCase(m.memberId())).count();
-        if (active >= rules.maxActiveLoans()) {
-            throw new LoanLimitExceededException(rules.maxActiveLoans());
-        }
+        eligibility.assertEligible(memberId, equipmentCode, loans);   // M1 + M3 (Member 2)
         if (unitsAvailable(e, loans) <= 0) {
             throw new OutOfStockException(e);
         }
