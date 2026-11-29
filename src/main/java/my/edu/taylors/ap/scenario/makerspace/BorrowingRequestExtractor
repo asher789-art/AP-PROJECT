@@ -1,4 +1,4 @@
-package my.edu.taylors.ap.scenario.mine;
+package my.edu.taylors.ap.scenario.makerspace;
 
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
