@@ -10,6 +10,10 @@ import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2Embedding
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
 import dev.langchain4j.store.embedding.EmbeddingStoreIngestor;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.rag.content.Content;
+import my.edu.taylors.ap.trace.TraceLogger;
 import dev.langchain4j.store.embedding.inmemory.InMemoryEmbeddingStore;
 
 import java.io.IOException;
@@ -21,6 +25,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -52,7 +57,7 @@ public class KnowledgeBase {
     public static final int CHUNK_CHARS = 600;
     public static final int OVERLAP_CHARS = 80;
     public static final int MAX_RESULTS = 3;
-    public static final double MIN_SCORE = 0.55;
+    public static final double MIN_SCORE = 0.70;
     private final EmbeddingModel embeddingModel;
     private final InMemoryEmbeddingStore<TextSegment> store;
 
@@ -98,13 +103,34 @@ public class KnowledgeBase {
     }
 
     /** The retriever that AiServices calls before every user message. */
-    public ContentRetriever retriever() {
-        return EmbeddingStoreContentRetriever.builder()
-                .embeddingStore(store)
-                .embeddingModel(embeddingModel)
-                .maxResults(3)        // TODO [B2] tune and justify maxResults / minScore
-                .minScore(0.5)
-                .build();
+    public ContentRetriever retriever(TraceLogger trace) {
+        return query -> {
+            EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                    .queryEmbedding(embeddingModel.embed(query.text()).content())
+                    .maxResults(MAX_RESULTS)
+                    .minScore(MIN_SCORE)
+                    .build();
+
+            List<EmbeddingMatch<TextSegment>> matches =
+                    store.search(request).matches();
+
+            trace.log("rag.retrieve", Map.of(
+                    "maxResults", MAX_RESULTS,
+                    "minScore", MIN_SCORE,
+                    "retrievedCount", matches.size()
+            ));
+
+            for (EmbeddingMatch<TextSegment> match : matches) {
+                trace.log("rag.chunk", Map.of(
+                        "score", match.score(),
+                        "text", match.embedded().text()
+                ));
+            }
+
+            return matches.stream()
+                    .map(match -> Content.from(match.embedded()))
+                    .toList();
+        };
     }
 
     public boolean wasRebuilt() {
