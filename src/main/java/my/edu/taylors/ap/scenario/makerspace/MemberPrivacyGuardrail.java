@@ -43,6 +43,10 @@ public class MemberPrivacyGuardrail implements OutputGuardrail {
                         "Rewrite the answer without naming or identifying any other member.");
             }
         }
+        trace.log("guardrail.output", Map.of(
+                "rule", "M5",
+                "result", "pass"
+        ));
         return success();
     }
 }
