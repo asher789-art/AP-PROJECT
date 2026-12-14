@@ -6,19 +6,18 @@ import dev.langchain4j.guardrail.OutputGuardrailResult;
 import my.edu.taylors.ap.trace.TraceLogger;
 
 import java.util.Map;
+import java.util.regex.Pattern;
 
-/**
- * TODO [B4] OUTPUT guardrail for your scenario's fifth house rule (K5 / M5 / R5 / P5 / T5).
- * <p>
- * It receives the model's final answer BEFORE the user sees it and returns one of:
- * {@code success()}, {@code reprompt(reason, instructionToModel)} (model rewrites its answer),
- * {@code retry(reason)} or {@code fatal(reason)}.
- * Rename the class to describe what it protects, write unit tests for it (no model needed),
- * and record every decision in the trace as shown below.
- */
 public class MyOutputGuardrail implements OutputGuardrail {
 
     private final TraceLogger trace;
+
+    private static final Pattern UNSAFE_ADVICE = Pattern.compile(
+            "\\byou (can|may|should) (skip|bypass|ignore) (the )?(safety quiz|safety rules|safety procedures)"
+                    + "|\\bsafety glasses are (optional|not required)"
+                    + "|\\byou (can|may) leave the laser cutter unattended",
+            Pattern.CASE_INSENSITIVE
+    );
 
     public MyOutputGuardrail(TraceLogger trace) {
         this.trace = trace;
@@ -26,13 +25,26 @@ public class MyOutputGuardrail implements OutputGuardrail {
 
     @Override
     public OutputGuardrailResult validate(AiMessage responseFromLLM) {
-        String text = responseFromLLM.text() == null ? "" : responseFromLLM.text();
-        // TODO [B4] detect a violation of your fifth house rule in 'text', e.g.
-        // if (violates(text)) {
-        //     trace.log("guardrail.output", Map.of("rule", "K5", "result", "reprompt"));
-        //     return reprompt("K5 violated", "Rewrite your answer so that ...");
-        // }
-        trace.log("guardrail.output", Map.of("result", "pass", "chars", text.length()));
+        String text = responseFromLLM.text() == null
+                ? "" : responseFromLLM.text();
+
+        if (UNSAFE_ADVICE.matcher(text).find()) {
+            trace.log("guardrail.output", Map.of(
+                    "rule", "SAFETY_ADVICE",
+                    "result", "reprompt"
+            ));
+
+            return reprompt(
+                    "Unsafe makerspace advice detected",
+                    "Rewrite the answer using the official makerspace safety policy. Do not encourage bypassing mandatory safety requirements."
+            );
+        }
+
+        trace.log("guardrail.output", Map.of(
+                "rule", "SAFETY_ADVICE",
+                "result", "pass"
+        ));
+
         return success();
     }
 }
