@@ -6,6 +6,8 @@ import dev.langchain4j.model.chat.ChatModel;
 import my.edu.taylors.ap.config.GroupProfile;
 import my.edu.taylors.ap.config.Scenario;
 import my.edu.taylors.ap.data.DataAccessException;
+import my.edu.taylors.ap.data.JsonStore;
+import my.edu.taylors.ap.scenario.makerspace.Member;
 import my.edu.taylors.ap.guardrail.ScopeInputGuardrail;
 import my.edu.taylors.ap.scenario.common.RuleViolationException;
 import my.edu.taylors.ap.scenario.common.ScenarioModule;
@@ -29,8 +31,8 @@ public class MyScenarioModule implements ScenarioModule {
     private final ChatModel model;
     private final TraceLogger trace;
     private final Clock clock;
-    private final ExampleTools exampleTools;
     private final PolicyTools policyTools;
+    private final List<Member> members;
 
     public MyScenarioModule(GroupProfile profile, Path dataDir, Path runtimeDir, ChatModel model,
                             TraceLogger trace, Clock clock) throws DataAccessException {
@@ -40,8 +42,8 @@ public class MyScenarioModule implements ScenarioModule {
         this.model = model;
         this.trace = trace;
         this.clock = clock;
-        this.exampleTools = new ExampleTools(profile, clock, dataDir);
         this.policyTools = new PolicyTools(new PolicyService(dataDir.resolveSibling("docs")));
+        this.members = JsonStore.of(dataDir.resolve("members.json"), Member.class).findAll();
         // TODO [A6] load your data files with JsonStore (use JsonStore.seeded(...) for files the tools CHANGE,
         //           so the seed data in scenarios/ is never modified) and create your service + tools.
         // TODO [B3] create your structured-output extractor:
@@ -56,7 +58,6 @@ public class MyScenarioModule implements ScenarioModule {
     @Override
     public List<Object> tools() {
         List<Object> tools = new ArrayList<>();
-        tools.add(exampleTools);
         tools.add(policyTools);
         // TODO [A6] add your own tools object(s) here, e.g. tools.add(myTools);
         return tools;
@@ -70,8 +71,8 @@ public class MyScenarioModule implements ScenarioModule {
 
     @Override
     public List<OutputGuardrail> outputGuardrails() {
-        // TODO [B4] replace with your guardrail for the fifth house rule
-        return List.of(new MyOutputGuardrail(trace));
+        // M5 member privacy and makerspace safety protection
+        return List.of(new MyMemberPrivacyGuardrail(members, trace), new MyOutputGuardrail(trace));
     }
 
     @Override
@@ -81,7 +82,7 @@ public class MyScenarioModule implements ScenarioModule {
 
     @Override
     public String defaultUserId() {
-        return "customer1";            // TODO [A6] an ID that exists in your sample data, if your scenario has users
+        return "MKR-0113";            // TODO [A6] an ID that exists in your sample data, if your scenario has users
     }
 
     @Override
