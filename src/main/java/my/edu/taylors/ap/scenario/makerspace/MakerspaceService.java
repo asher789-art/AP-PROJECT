@@ -1,3 +1,4 @@
+// AI-ASSISTED: Gemini (Antigravity), 2026-12-11
 // AI-ASSISTED: ChatGPT, 2026-11-28
 // AI-ASSISTED: Claude (Claude Code), 2026-11-28 (Member 2: M1/M3 delegated to EligibilityChecker)
 package my.edu.taylors.ap.scenario.makerspace;
@@ -120,10 +121,21 @@ public class MakerspaceService {
         return Math.min(startedHours * rules.lateFeeSenPerHour(), MakerspaceRules.LATE_FEE_CAP_SEN);
     }
 
+    /** Maximum concurrent active loans allowed per member under rule M3. */
+    public int maxActiveLoans() {
+        return rules.maxActiveLoans();
+    }
+
+    /** Counts how many active (unreturned) loans the given member currently holds. */
+    public int countActiveLoans(String memberId, List<Loan> loans) {
+        return activeLoansOf(memberId, loans).size();
+    }
+
     public List<Loan> activeLoansOf(String memberId, List<Loan> loans) {
+        String id = memberId == null ? "" : memberId.trim();
         List<Loan> out = new ArrayList<>();
         for (Loan l : loans) {
-            if (l.active() && l.memberId().equalsIgnoreCase(memberId)) {
+            if (l.active() && l.memberId().equalsIgnoreCase(id)) {
                 out.add(l);
             }
         }

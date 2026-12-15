@@ -1,3 +1,4 @@
+// AI-ASSISTED: Gemini (Antigravity), 2026-12-11
 // AI-ASSISTED: ChatGPT, 2026-11-28
 package my.edu.taylors.ap.scenario.makerspace;
 
@@ -70,6 +71,16 @@ public class MakerspaceTools {
         }
         return mine.stream().map(l -> l.loanId() + " " + l.equipmentCode() + " due " + l.due().replace('T', ' '))
                 .collect(Collectors.joining("\n"));
+    }
+
+    @Tool("Count how many active loans the current member currently holds and how many more items they can borrow under rule M3.")
+    public String countActiveLoans(@ToolMemoryId String memberId) throws RuleViolationException, DataAccessException {
+        Member m = service.member(memberId);
+        int active = service.countActiveLoans(m.memberId(), loans.findAll());
+        int limit = service.maxActiveLoans();
+        int remaining = Math.max(0, limit - active);
+        return "You currently have " + active + " active loan(s) out of a maximum of " + limit
+                + " (you can borrow " + remaining + " more item(s)).";
     }
 
     @Tool("Return a loaned item now and report any late fee.")
