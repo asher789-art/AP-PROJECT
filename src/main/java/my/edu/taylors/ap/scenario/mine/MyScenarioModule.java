@@ -30,6 +30,7 @@ public class MyScenarioModule implements ScenarioModule {
     private final TraceLogger trace;
     private final Clock clock;
     private final ExampleTools exampleTools;
+    private final PolicyTools policyTools;
 
     public MyScenarioModule(GroupProfile profile, Path dataDir, Path runtimeDir, ChatModel model,
                             TraceLogger trace, Clock clock) throws DataAccessException {
@@ -40,6 +41,7 @@ public class MyScenarioModule implements ScenarioModule {
         this.trace = trace;
         this.clock = clock;
         this.exampleTools = new ExampleTools(profile, clock, dataDir);
+        this.policyTools = new PolicyTools(new PolicyService(dataDir.resolveSibling("docs")));
         // TODO [A6] load your data files with JsonStore (use JsonStore.seeded(...) for files the tools CHANGE,
         //           so the seed data in scenarios/ is never modified) and create your service + tools.
         // TODO [B3] create your structured-output extractor:
@@ -55,6 +57,7 @@ public class MyScenarioModule implements ScenarioModule {
     public List<Object> tools() {
         List<Object> tools = new ArrayList<>();
         tools.add(exampleTools);
+        tools.add(policyTools);
         // TODO [A6] add your own tools object(s) here, e.g. tools.add(myTools);
         return tools;
     }
