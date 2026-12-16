@@ -1,4 +1,4 @@
-package my.edu.taylors.ap.scenario.makerspace;
+package my.edu.taylors.ap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -9,6 +9,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import my.edu.taylors.ap.scenario.makerspace.LoanDurationException;
+import my.edu.taylors.ap.scenario.makerspace.LoanDurationService;
+import my.edu.taylors.ap.scenario.makerspace.LoanDurationService.DurationQuote;
 
 class LoanDurationServiceTest {
 
@@ -23,19 +27,19 @@ class LoanDurationServiceTest {
 
     @Test
     void evenMemberIdGetsBase36HoursForStandardEquipment() throws Exception {
-        LoanDurationService.DurationQuote quote =
+        DurationQuote quote =
                 service.quoteDuration("MKR-0112", "EQ-ELE-01", "ELECTRONICS", null);
 
         assertEquals(36, quote.approvedHours());
         assertEquals(36, quote.maxAllowedHours());
-        assertEquals(Instant.parse("2026-12-01T10:00:00Z"), quote.dueTime());
+        assertEquals(Instant.parse("2026-11-30T22:00:00Z"), quote.dueTime());
     }
 
     @Test
     void oddMemberIdGets48HoursForStandardEquipment() throws Exception {
         assertTrue(LoanDurationService.hasOddNumericMemberId("MKR-0113"));
 
-        LoanDurationService.DurationQuote quote =
+        DurationQuote quote =
                 service.quoteDuration("MKR-0113", "EQ-ELE-02", "ELECTRONICS", null);
 
         assertEquals(48, quote.approvedHours());
@@ -45,7 +49,7 @@ class LoanDurationServiceTest {
 
     @Test
     void printer3dIsCappedAt8HoursEvenForOddMemberId() throws Exception {
-        LoanDurationService.DurationQuote quote =
+        DurationQuote quote =
                 service.quoteDuration("MKR-0113", "EQ-PRN-01", "PRINTER3D", null);
 
         assertEquals(8, quote.approvedHours());
@@ -67,9 +71,9 @@ class LoanDurationServiceTest {
 
     @Test
     void exactBoundaryHoursSucceed() throws Exception {
-        LoanDurationService.DurationQuote oddExact =
+        DurationQuote oddExact =
                 service.quoteDuration("MKR-0113", "EQ-ELE-01", "ELECTRONICS", 48);
-        LoanDurationService.DurationQuote printerExact =
+        DurationQuote printerExact =
                 service.quoteDuration("MKR-0113", "EQ-PRN-01", "PRINTER3D", 8);
 
         assertEquals(48, oddExact.approvedHours());

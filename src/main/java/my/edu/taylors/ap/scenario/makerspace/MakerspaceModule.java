@@ -1,3 +1,4 @@
+// AI-ASSISTED: Kiro, 2026-12-16 (Member 3: registers LoanDurationTools)
 // AI-ASSISTED: ChatGPT, 2026-11-28
 // AI-ASSISTED: Claude (Claude Code), 2026-11-28 (Member 2: registers EligibilityTools)
 package my.edu.taylors.ap.scenario.makerspace;
@@ -37,6 +38,7 @@ public class MakerspaceModule implements ScenarioModule {
     private final MakerspaceService service;
     private final MakerspaceTools tools;
     private final EligibilityTools eligibilityTools;   // Member 2: M1/M3 eligibility AI tools
+    private final LoanDurationTools loanDurationTools; // Member 3: M2 loan-duration AI tool
 
     private final JsonStore<Loan> loans;
     private final LoanExtractor extractor;
@@ -52,6 +54,7 @@ public class MakerspaceModule implements ScenarioModule {
         this.loans = JsonStore.seeded(dataDir.resolve("loans.json"), runtimeDir.resolve("loans.json"), Loan.class);
         this.tools = new MakerspaceTools(service, loans, clock);
         this.eligibilityTools = new EligibilityTools(service.eligibility(), loans);
+        this.loanDurationTools = new LoanDurationTools(new LoanDurationService(clock, MakerspaceRules.from(profile)));
         this.extractor = AiServices.builder(LoanExtractor.class).chatModel(model).build();
         this.trace = trace;
         this.dataDir = dataDir;
@@ -63,7 +66,7 @@ public class MakerspaceModule implements ScenarioModule {
     }
 
     @Override public Scenario scenario() { return Scenario.MAKERSPACE; }
-    @Override public List<Object> tools() { return List.of(tools, eligibilityTools); }
+    @Override public List<Object> tools() { return List.of(tools, eligibilityTools, loanDurationTools); }
     @Override public List<InputGuardrail> inputGuardrails() { return List.of(new ScopeInputGuardrail(trace)); }
     @Override public List<OutputGuardrail> outputGuardrails() { return List.of(new MemberPrivacyGuardrail(members, trace)); }
     @Override public String structuredActionLabel() { return "Check loan request"; }
