@@ -1,8 +1,7 @@
+// AI-ASSISTED: Kiro, 2026-12-16 (Member 3: removed unused imports)
 package my.edu.taylors.ap.scenario.makerspace;
 
 import dev.langchain4j.model.output.structured.Description;
-import dev.langchain4j.service.UserMessage;
-import dev.langchain4j.service.V;
 
 @Description("A request from a makerspace member to borrow a piece of equipment")
 public record BorrowingRequest(

@@ -1,3 +1,4 @@
+// AI-ASSISTED: Kiro, 2026-12-16 (Member 3: base hours read from group rule B)
 package my.edu.taylors.ap.scenario.makerspace;
 
 import java.time.Clock;
@@ -21,6 +22,11 @@ public class LoanDurationService {
 
     public LoanDurationService(Clock clock) {
         this(clock, DEFAULT_BASE_HOURS);
+    }
+
+    /** Uses the group's configured M2 base period B instead of the 36-hour default. */
+    public LoanDurationService(Clock clock, MakerspaceRules rules) {
+        this(clock, Objects.requireNonNull(rules, "rules must not be null").baseLoanHours());
     }
 
     public LoanDurationService(Clock clock, int baseHours) {
